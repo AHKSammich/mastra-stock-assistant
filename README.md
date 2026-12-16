@@ -18,6 +18,23 @@ pnpm start
 
 Open [Stock Desk](http://localhost:4111/desk). If the CLI prints another port, use that port with /desk.
 
+## Chat access and limits
+
+The public demo is rate-limited. Anyone can open `GET /desk` and run the deterministic workflow through `POST /pick` without credentials or a model. Only `POST /ask` can use the model. The server blocks direct access to Mastra agent generation, streaming, memory and trace APIs even with a valid code.
+
+Set these values on the server and restart after changes. Keep secrets out of source control.
+
+| Variable | Default | Effect |
+| --- | --- | --- |
+| `OPENAI_API_KEY` | Unset | Chat stays disabled until a key is supplied. |
+| `DEMO_ACCESS_CODE` | Unset | Set a long random code to restrict chat. Enter it in the page or send the `X-Demo-Access-Code` header over HTTPS. Empty means open chat. |
+| `DEMO_CHAT_PER_IP_PER_HOUR` | 20 | Chat attempts per connecting IP over the last hour. |
+| `DEMO_CHAT_DAILY_CAP` | 200 | Chat attempts across all clients over the last 24 hours. |
+
+Use positive decimal integers without leading zeros. Zero, blank or invalid caps disable chat. A missing or wrong required code returns 401, an exhausted limit returns 429 and disabled chat returns 503. The planner remains available in all three cases.
+
+Each session allows 10 turns. Each question allows 320 characters and up to four model steps with 350 output tokens per step. A failed generation still consumes a turn and quota. These limits count chat requests, not provider calls or dollars.
+
 ## Try it
 
 - Ask "Can we ship 120 blue widgets?" then "What if we need another 30?" in the same chat. Expect 145 available against 150 requested.
@@ -60,8 +77,10 @@ The mock-model test exercises real tool calls, memory and thread isolation witho
 
 After opening the planner, allow a few seconds for trace export. The traces command reads recent span names and IDs from local stock.db. A sensitive-data filter runs before export. The custom interface restricts access to standard agent, memory and trace APIs.
 
-## Mastra Platform Server
+## Before public hosting
 
-Authenticate with the Mastra CLI. Prepare a dedicated .env.production containing only intended deployment settings such as MASTRA_HOST=0.0.0.0. The CLI uploads the selected file. Keep local credentials separate. When ready to publish, run `pnpm exec mastra deploy --env-file .env.production` and append /desk to the server URL. Configure secrets in the platform dashboard.
+Use the production build with HTTPS. Set a private access code if strangers should have no model access. Leave a cap at zero for a planner-only demo. Configure spending controls at the provider too.
 
-For durable storage set a hosted LibSQL DATABASE_URL and DATABASE_AUTH_TOKEN. Local platform disk is ephemeral. The demo assumes one process for chat sessions and limits chat to 10 requests per session and 40 per hour per process. Configure provider spending controls before public use. Multiple replicas would require shared session and rate-limit storage.
+Quotas and sessions live in one process and reset on restart. Use shared, persistent counters and session storage before scaling to multiple replicas or relying on quotas across restarts. The server uses the socket address and ignores forwarded IP headers. Clients behind one reverse proxy share its hourly quota.
+
+For durable storage configure a hosted LibSQL `DATABASE_URL` and `DATABASE_AUTH_TOKEN`. Keep the database and traces private and set a retention policy before accepting user data.

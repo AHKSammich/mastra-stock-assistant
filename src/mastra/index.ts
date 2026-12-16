@@ -1,6 +1,6 @@
 ﻿import { Mastra } from "@mastra/core";
 import { Agent } from "@mastra/core/agent";
-import { registerApiRoute } from "@mastra/core/server";
+
 import { Memory } from "@mastra/memory";
 import { LibSQLStore } from "@mastra/libsql";
 import {
@@ -8,10 +8,10 @@ import {
   MastraStorageExporter,
   SensitiveDataFilter,
 } from "@mastra/observability";
-import { z } from "zod";
-import { catalog, fulfil, tools, order, runPlan } from "./stock";
+
+import { fulfil, tools } from "./stock";
 import { scorers } from "./scores";
-import { page } from "./page";
+import { createDesk } from "./desk";
 
 const warehouse = new Agent({
   id: "warehouse",
@@ -23,14 +23,7 @@ const warehouse = new Agent({
     options: { lastMessages: 10, semanticRecall: false, generateTitle: false },
   }),
 });
-// A per-process demo budget. Also set provider-side limits before public use.
-const sessions = new Map<string, { until: number; turns: number }>();
-let windowEnd = 0,
-  calls = 0;
-const message = z.object({
-  text: z.string().trim().min(1).max(320),
-  thread: z.string().uuid().optional(),
-});
+const desk = createDesk(warehouse, process.env);
 export const mastra = new Mastra({
   agents: { warehouse },
   workflows: { fulfil },
@@ -51,98 +44,10 @@ export const mastra = new Mastra({
   }),
   server: {
     middleware: [
-      async (c, next) => {
-        if (!["/desk", "/pick", "/ask"].includes(c.req.path))
-          return c.text("Private route", 403);
-        await next();
+      async (c) => {
+        // Trust only the Node socket. Proxied clients share their proxy's allowance.
+        return desk(c.req.raw, c.env?.incoming?.socket?.remoteAddress);
       },
-    ],
-    apiRoutes: [
-      registerApiRoute("/desk", {
-        method: "GET",
-        handler: async (c) => c.html(page),
-      }),
-      registerApiRoute("/pick", {
-        method: "POST",
-        handler: async (c) => {
-          const parsed = order.safeParse(await c.req.json().catch(() => null));
-          if (
-            !parsed.success ||
-            !catalog.some((p) => p.sku === parsed.data.sku)
-          )
-            return c.json(
-              { error: "Select a product and enter 1 to 9999 whole units." },
-              400,
-            );
-          const plan = await runPlan(parsed.data);
-          const scores = await Promise.all(
-            Object.values(scorers).map(async (s) => ({
-              id: s.id,
-              score: (await s.run({ input: parsed.data, output: plan })).score,
-            })),
-          );
-          return c.json({ plan, scores });
-        },
-      }),
-      registerApiRoute("/ask", {
-        method: "POST",
-        handler: async (c) => {
-          const parsed = message.safeParse(
-            await c.req.json().catch(() => null),
-          );
-          if (!parsed.success)
-            return c.json({ error: "Enter a short stock question." }, 400);
-          if (!process.env.OPENAI_API_KEY)
-            return c.json(
-              {
-                error:
-                  "Chat needs an OpenAI key on the server. The pick planner works offline.",
-              },
-              503,
-            );
-          const now = Date.now();
-          if (now >= windowEnd) {
-            windowEnd = now + 3600000;
-            calls = 0;
-          }
-          for (const [key, s] of sessions)
-            if (s.until <= now) sessions.delete(key);
-          const thread = parsed.data.thread ?? crypto.randomUUID();
-          const session = sessions.get(thread) ?? {
-            until: now + 1800000,
-            turns: 0,
-          };
-          if (parsed.data.thread && !sessions.has(thread))
-            return c.json({ error: "Session expired. Start a new chat." }, 410);
-          if (session.turns >= 10 || calls >= 40)
-            return c.json(
-              {
-                error:
-                  "Demo chat limit reached. The pick planner is still available.",
-              },
-              429,
-            );
-          calls++;
-          session.turns++;
-          sessions.set(thread, session);
-          try {
-            const result = await warehouse.generate(parsed.data.text, {
-              memory: { thread, resource: thread },
-              maxSteps: 4,
-              modelSettings: { maxOutputTokens: 350 },
-            });
-            return c.json({
-              thread,
-              answer: result.text || "Please specify the product and quantity.",
-            });
-          } catch {
-            return c.json(
-              { error: "Chat is unavailable. Try the pick planner." },
-              502,
-            );
-          }
-        },
-      }),
     ],
   },
 });

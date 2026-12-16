@@ -11,13 +11,14 @@ export const page = `<!doctype html><html lang="en"><meta charset="utf-8"><meta 
 <div id="result" aria-live="polite"></div></section>
 <section><div class="row"><h2>Ask the assistant</h2><button id="reset">New chat</button></div>
 <button class="prompt">Can we ship 120 blue widgets?</button> <button class="prompt">What if we need another 30?</button>
+<label style="display:block;margin-top:8px">Access code (if required)<input id="code" type="password" autocomplete="off" style="padding:7px"></label>
 <div id="chat" aria-live="polite"></div><form id="question"><input name="text" aria-label="Stock question" placeholder="Ask about stock or deliveries" maxlength="320" required><button type="submit">Send ↗</button></form></section></div>
 <footer>Fictional inventory · Read-only plans · Powered by Mastra &nbsp; / &nbsp; Demo conversations are traced. Use sample data only.</footer></main>
 <script>
 const products=${JSON.stringify(catalog.map((p) => lookup(p.sku)))}
 const $=id=>document.getElementById(id)
 async function post(path,data){
- const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(data)})
+ const response=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json',...(path==='/ask'&&$('code').value?{'X-Demo-Access-Code':$('code').value}:{})},body:JSON.stringify(data)})
  const body=await response.json()
  if(!response.ok)throw Error(body.error||'Request failed')
  return body
@@ -49,7 +50,7 @@ $('question').onsubmit=async e=>{
  const controls=document.querySelectorAll('section:last-child button,#question input')
  controls.forEach(c=>c.disabled=true)
  try{const data=await post('/ask',{text,thread});thread=data.thread;bubble(data.answer)}
- catch(err){bubble(err.message)}
+ catch(err){box.value=text;bubble(err.message)}
  finally{controls.forEach(c=>c.disabled=false);box.focus()}
 }
 </script></html>`;
