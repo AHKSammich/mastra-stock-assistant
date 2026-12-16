@@ -26,7 +26,7 @@ function fixture(settings: Record<string, string | undefined> = {}) {
   });
   const desk = createDesk(
     agent,
-    { OPENAI_API_KEY: "mock", ...settings },
+    { OPENAI_API_KEY: "mock", DEMO_LIVE_CHAT: "true", ...settings },
     () => now,
   );
   function send(
@@ -36,7 +36,9 @@ function fixture(settings: Record<string, string | undefined> = {}) {
     text = "Blue widgets?",
   ) {
     const read =
-      path.startsWith("/api/memory") || path.startsWith("/api/observability");
+      path === "/desk" ||
+      path.startsWith("/api/memory") ||
+      path.startsWith("/api/observability");
     return desk(
       new Request("http://localhost" + path, {
         method: read ? "GET" : "POST",
@@ -55,6 +57,7 @@ function fixture(settings: Record<string, string | undefined> = {}) {
     );
   }
   return {
+    agent,
     send,
     limits,
     advance: (hours: number) => {
@@ -144,4 +147,49 @@ test("bad caps or missing key disable chat while the public workflow still runs"
       { site: "South", units: 40 },
     ]);
   }
+});
+
+test("a key alone never enables generation and the planner stays live", async (t) => {
+  for (const flag of [undefined, "false", "TRUE", "1"]) {
+    const { send, agent } = fixture({ DEMO_LIVE_CHAT: flag });
+    const generate = t.mock.method(agent, "generate");
+    assert.equal((await send()).status, 503);
+    const result = await send("/pick");
+    assert.equal(result.status, 200);
+    assert.deepEqual((await result.json()).plan.picks, [
+      { site: "North", units: 80 },
+      { site: "South", units: 40 },
+    ]);
+    assert.equal(generate.mock.callCount(), 0);
+  }
+});
+
+test("disabled desk shows the recorded exchange without live controls", async () => {
+  for (const settings of [
+    { DEMO_LIVE_CHAT: undefined },
+    { OPENAI_API_KEY: undefined },
+    { OPENAI_API_KEY: " " },
+    { DEMO_CHAT_DAILY_CAP: "0" },
+  ]) {
+    const { send } = fixture(settings);
+    const html = await (await send("/desk")).text();
+    assert.match(
+      html,
+      /Recorded example, live chat is off in this public demo/,
+    );
+    assert.match(
+      html,
+      /120 blue widgets.*80 from North and 40 from South.*another 30.*five short/s,
+    );
+    assert.match(html, /id="planner"/);
+    assert.doesNotMatch(html, /id="question"|id="code"|\/ask/);
+    assert.equal((await send()).status, 503);
+  }
+});
+
+test("explicit local opt-in with a key shows the live chat form", async () => {
+  const { send } = fixture();
+  const html = await (await send("/desk")).text();
+  assert.match(html, /id="question"/);
+  assert.doesNotMatch(html, /Recorded example/);
 });

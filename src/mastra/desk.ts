@@ -46,19 +46,23 @@ export function createDesk(
   const code = env.DEMO_ACCESS_CODE ? digest(env.DEMO_ACCESS_CODE) : undefined;
   const hourly = cap(env.DEMO_CHAT_PER_IP_PER_HOUR, 20);
   const daily = cap(env.DEMO_CHAT_DAILY_CAP, 200);
+  const live =
+    env.DEMO_LIVE_CHAT === "true" && Boolean(env.OPENAI_API_KEY?.trim());
+  const html = page(live && hourly > 0 && daily > 0);
   const byIp = new Map<string, number[]>();
   const day: number[] = [];
   const sessions = new Map<string, { until: number; turns: number }>();
   return async (req: Request, ip = "unknown") => {
     const path = new URL(req.url).pathname;
     if (path === "/desk" && req.method === "GET")
-      return new Response(page, {
+      return new Response(html, {
         headers: { "content-type": "text/html; charset=utf-8" },
       });
     if (path === "/pick" && req.method === "POST") return pick(req);
     if (path !== "/ask" || req.method !== "POST")
       return error(401, "Private API. Use Stock Desk.");
     if (
+      live &&
       code &&
       !timingSafeEqual(
         code,
@@ -66,7 +70,7 @@ export function createDesk(
       )
     )
       return error(401, "Enter a valid demo access code.");
-    if (!hourly || !daily || !env.OPENAI_API_KEY)
+    if (!live || !hourly || !daily)
       return error(503, "Chat is disabled. The pick planner is available.");
     const parsed = message.safeParse(await req.json().catch(() => null));
     if (!parsed.success)
