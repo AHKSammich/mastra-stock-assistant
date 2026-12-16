@@ -1,0 +1,8 @@
+.env*
+!.env.example
+node_modules/
+.mastra/
+*.db*
+*.log
+dist/
+.mastra-project.json
